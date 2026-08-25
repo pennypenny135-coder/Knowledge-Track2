@@ -9,13 +9,11 @@ export function KnowledgeBasesPage() {
     const name = prompt('Enter knowledge base name:');
     if (!name?.trim()) return;
 
-    // This would need to be implemented with proper storage service
     alert('Knowledge base creation would be implemented here');
   };
 
-  const handleDeleteKnowledgeBase = (id: string) => {
+  const handleDeleteKnowledgeBase = () => {
     if (confirm('Are you sure you want to delete this knowledge base?')) {
-      // This would need to be implemented with proper storage service
       alert('Knowledge base deletion would be implemented here');
     }
   };
@@ -40,7 +38,7 @@ export function KnowledgeBasesPage() {
               <button
                 onClick={(e) => {
                   e.stopPropagation();
-                  handleDeleteKnowledgeBase(kb.id);
+                  handleDeleteKnowledgeBase();
                 }}
                 className="p-1 hover:bg-red-100 rounded"
                 title="Delete"
