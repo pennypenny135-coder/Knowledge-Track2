@@ -44,7 +44,7 @@ export default function App() {
 
   return (
     <AppProvider>
-      <Layout currentPage={currentPage}>
+      <Layout currentPage={currentPage} onNavigate={setCurrentPage}>
         {renderPage()}
       </Layout>
     </AppProvider>
