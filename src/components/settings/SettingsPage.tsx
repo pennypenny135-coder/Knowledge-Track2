@@ -1,8 +1,8 @@
 import { useApp } from '@/lib/AppContext';
-import { exportAllDataToJson, downloadJsonFile, importFromJsonFile, exportToExcel, exportKnowledgeBaseToExcel, importFromExcel } from '@/lib/import-export-service';
-import { loadFromStorage } from '@/lib/storage-service';
+import { exportAllDataToJson, downloadJsonFile, importFromJsonFile, exportToExcel, importFromExcel } from '@/lib/import-export-service';
+import { loadState } from '@/lib/storage-service';
 import { Button } from '@/components/shared/Button';
-import { FileDown, FileUp, Download, Upload } from 'lucide-react';
+import { FileDown, Download, Upload } from 'lucide-react';
 import { useState, useRef } from 'react';
 
 export function SettingsPage() {
@@ -11,12 +11,12 @@ export function SettingsPage() {
   const [isImporting, setIsImporting] = useState(false);
 
   const handleExportJson = () => {
-    const storage = loadFromStorage();
+    const state = loadState();
     const jsonContent = exportAllDataToJson(
       knowledgeBases,
-      storage.learners,
-      storage.progressEntries,
-      storage.trees
+      state.learners,
+      state.progressEntries,
+      state.trees
     );
     downloadJsonFile(jsonContent, `knowledge-track-backup-${new Date().toISOString().slice(0, 10)}.json`);
   };
@@ -32,8 +32,7 @@ export function SettingsPage() {
   const handleImportJson = async (file: File) => {
     setIsImporting(true);
     try {
-      const data = await importFromJsonFile(file) as any;
-      // Import logic would be implemented here
+      await importFromJsonFile(file);
       alert('JSON import would be implemented here');
     } catch (error) {
       alert(`Import failed: ${(error as Error).message}`);
@@ -47,7 +46,6 @@ export function SettingsPage() {
     try {
       const { knowledgeBases: importedKBs, items } = await importFromExcel(file);
       alert(`Successfully imported ${importedKBs.length} knowledge base(s) with ${items.length} items`);
-      // The mergeImportedData function in import-export-service handles the actual merge
     } catch (error) {
       alert(`Import failed: ${(error as Error).message}`);
     } finally {
