@@ -3,7 +3,7 @@ import { Button } from '../shared/Button';
 import { Plus, Trash2 } from 'lucide-react';
 
 export function KnowledgeBasesPage() {
-  const { knowledgeBases, selectedKnowledgeBaseId, setSelectedKnowledgeBaseId } = useApp();
+  const { knowledgeBases } = useApp();
 
   const handleCreateKnowledgeBase = () => {
     const name = prompt('Enter knowledge base name:');
@@ -33,12 +33,7 @@ export function KnowledgeBasesPage() {
         {knowledgeBases.map((kb) => (
           <div
             key={kb.id}
-            className={`border rounded-lg p-4 cursor-pointer transition-colors ${
-              selectedKnowledgeBaseId === kb.id
-                ? 'border-blue-500 bg-blue-50'
-                : 'border-gray-200 hover:border-gray-300'
-            }`}
-            onClick={() => setSelectedKnowledgeBaseId(kb.id)}
+            className="border rounded-lg p-4 cursor-pointer transition-colors border-gray-200 hover:border-gray-300"
           >
             <div className="flex justify-between items-start mb-2">
               <h3 className="font-semibold text-lg">{kb.name}</h3>
