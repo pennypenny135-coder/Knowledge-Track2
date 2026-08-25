@@ -1,6 +1,6 @@
 import * as XLSX from 'xlsx';
 import { KnowledgeBase } from './types';
-import { loadFromStorage, saveToStorage } from './storage-service';
+import { loadState, saveState } from './storage-service';
 
 // ============================================================================
 // JSON Export/Import (existing functionality)
@@ -79,11 +79,11 @@ export function exportToExcel(knowledgeBases: KnowledgeBase[]): void {
 
   knowledgeBases.forEach((kb) => {
     // Load items for this KB from storage
-    const storage = loadFromStorage();
-    const kbItems = storage.items.filter((item) => item.knowledgeBaseId === kb.id);
+    const state = loadState();
+    const kbItems = state.items.filter((item: any) => item.knowledgeBaseId === kb.id);
 
     // Convert items to Excel format
-    const rows: ExcelItem[] = kbItems.map((item) => ({
+    const rows: ExcelItem[] = kbItems.map((item: any) => ({
       id: item.id,
       name: item.name,
       description: item.description || '',
@@ -133,11 +133,11 @@ export function exportKnowledgeBaseToExcel(knowledgeBase: KnowledgeBase): void {
   const wb = XLSX.utils.book_new();
 
   // Load items for this KB from storage
-  const storage = loadFromStorage();
-  const kbItems = storage.items.filter((item) => item.knowledgeBaseId === knowledgeBase.id);
+  const state = loadState();
+  const kbItems = state.items.filter((item: any) => item.knowledgeBaseId === knowledgeBase.id);
 
   // Convert items to Excel format
-  const rows: ExcelItem[] = kbItems.map((item) => ({
+  const rows: ExcelItem[] = kbItems.map((item: any) => ({
     id: item.id,
     name: item.name,
     description: item.description || '',
@@ -209,6 +209,9 @@ export async function importFromExcel(file: File): Promise<{
             name: sheetName,
             description: `Imported from Excel - ${new Date().toLocaleDateString()}`,
             color: '#3b82f6',
+            category: 'General',
+            author: 'Imported',
+            version: '1.0',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
           };
@@ -256,11 +259,11 @@ export function mergeImportedData(
   const mergedKBs = [...existingKBs, ...importedKBs];
   
   // Load existing items and add imported ones
-  const storage = loadFromStorage();
-  const mergedItems = [...storage.items, ...importedItems];
+  const state = loadState();
+  const mergedItems = [...state.items, ...importedItems];
   
   // Save merged data
-  saveToStorage({ knowledgeBases: mergedKBs, items: mergedItems });
+  saveState({ knowledgeBases: mergedKBs, items: mergedItems });
   
   return { knowledgeBases: mergedKBs, items: mergedItems };
 }
