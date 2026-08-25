@@ -1,22 +1,35 @@
-import type {
-  ExportBundle,
-  KnowledgeBaseExport,
-  ImportResult,
-  AppData,
+import * as XLSX from 'xlsx';
+import {
   KnowledgeBase,
-  KnowledgeNode,
-  LearnerKnowledgeBase,
-  ProgressRecord,
+  KnowledgeItem,
+  Learner,
+  ProgressEntry,
+  LearningTree,
+  TreeNode,
 } from './types';
-import { SCHEMA_VERSION, APP_NAME } from './types';
-import { storageService, generateId, nowISO } from './storage-service';
-import { validationService } from './validation-service';
 
-// ─── Download Helper ──────────────────────────────────────────────────────────
+// ============================================================================
+// JSON Export/Import (existing functionality)
+// ============================================================================
 
-function downloadJson(data: unknown, filename: string): void {
-  const json = JSON.stringify(data, null, 2);
-  const blob = new Blob([json], { type: 'application/json' });
+export function exportAllDataToJson(
+  knowledgeBases: KnowledgeBase[],
+  learners: Learner[],
+  progressEntries: ProgressEntry[],
+  trees: LearningTree[]
+): string {
+  const data = {
+    knowledgeBases,
+    learners,
+    progressEntries,
+    trees,
+    exportedAt: new Date().toISOString(),
+  };
+  return JSON.stringify(data, null, 2);
+}
+
+export function downloadJsonFile(content: string, filename: string): void {
+  const blob = new Blob([content], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -27,265 +40,213 @@ function downloadJson(data: unknown, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function safeName(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+export function importFromJsonFile(file: File): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const data = JSON.parse(event.target?.result as string);
+        resolve(data);
+      } catch (error) {
+        reject(new Error('Invalid JSON file'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to read file'));
+    reader.readAsText(file);
+  });
 }
 
-// ─── Export Service ───────────────────────────────────────────────────────────
+// ============================================================================
+// Excel Export/Import (new functionality)
+// ============================================================================
 
-export const importExportService = {
-  exportAllData(): void {
-    const data = storageService.getAllData();
-    const bundle: ExportBundle = {
-      schemaVersion: SCHEMA_VERSION,
-      exportedAt: nowISO(),
-      metadata: {
-        appName: APP_NAME,
-        exportType: 'all',
-        totalKnowledgeBases: data.knowledgeBases.length,
-        totalNodes: data.knowledgeNodes.length,
-        totalLearners: data.learners.length,
-        totalProgressRecords: data.progressRecords.length,
-      },
-      knowledgeBases: data.knowledgeBases,
-      knowledgeNodes: data.knowledgeNodes,
-      learners: data.learners,
-      learnerKnowledgeBases: data.learnerKnowledgeBases,
-      progressRecords: data.progressRecords,
-      settings: data.settings,
-    };
-    downloadJson(bundle, 'knowledge-track-all-data.json');
-  },
+/**
+ * Export all knowledge bases to Excel - each KB gets its own sheet
+ */
+export function exportToExcel(knowledgeBases: KnowledgeBase[]): void {
+  const wb = XLSX.utils.book_new();
 
-  exportKnowledgeBase(kbId: string): void {
-    const kb = storageService.getKnowledgeBase(kbId);
-    if (!kb) throw new Error(`Knowledge base ${kbId} not found`);
-
-    const nodes = storageService.getNodesByKnowledgeBase(kbId);
-    const lkbs = storageService.getLearnerKnowledgeBasesByKB(kbId);
-    const learnerIds = [...new Set(lkbs.map((x) => x.learnerId))];
-    const learners = storageService.getLearners().filter((l) => learnerIds.includes(l.id));
-    const progressRecords = storageService.getProgressByKB(kbId);
-
-    const kbExport: KnowledgeBaseExport = {
-      schemaVersion: SCHEMA_VERSION,
-      exportedAt: nowISO(),
-      exportType: 'knowledge-base',
-      metadata: {
-        appName: APP_NAME,
-        knowledgeBaseName: kb.name,
-        totalNodes: nodes.length,
-        totalLearners: learners.length,
-        totalProgressRecords: progressRecords.length,
-      },
-      knowledgeBase: kb,
-      knowledgeNodes: nodes,
-      learners,
-      learnerKnowledgeBases: lkbs,
-      progressRecords,
-    };
-
-    downloadJson(kbExport, `knowledge-base-${safeName(kb.name)}.json`);
-  },
-
-  // ── Import All Data ──────────────────────────────────────────────────────
-
-  async importAllData(
-    file: File,
-    mode: 'replace' | 'merge'
-  ): Promise<ImportResult> {
-    let parsed: unknown;
-    try {
-      const text = await file.text();
-      parsed = JSON.parse(text);
-    } catch {
-      return { success: false, message: 'Invalid JSON file. Please check the file format.', errors: ['JSON parse error'] };
-    }
-
-    const validation = validationService.validateExportBundle(parsed);
-    if (!validation.success) return validation;
-
-    const bundle = parsed as ExportBundle;
-
-    if (!validationService.isCompatibleSchema(bundle.schemaVersion)) {
-      return {
-        success: false,
-        message: `Schema version mismatch. Expected ${SCHEMA_VERSION}, got ${bundle.schemaVersion}`,
-        errors: [`Incompatible schema version: ${bundle.schemaVersion}`],
-      };
-    }
-
-    if (mode === 'replace') {
-      storageService.replaceAllData({
-        knowledgeBases: bundle.knowledgeBases,
-        knowledgeNodes: bundle.knowledgeNodes,
-        learners: bundle.learners,
-        learnerKnowledgeBases: bundle.learnerKnowledgeBases,
-        progressRecords: bundle.progressRecords,
-        settings: bundle.settings ?? storageService.getSettings(),
-      });
-    } else {
-      // Merge: avoid duplicate IDs
-      mergeData({
-        knowledgeBases: bundle.knowledgeBases,
-        knowledgeNodes: bundle.knowledgeNodes,
-        learners: bundle.learners,
-        learnerKnowledgeBases: bundle.learnerKnowledgeBases,
-        progressRecords: bundle.progressRecords,
-        settings: storageService.getSettings(),
-      });
-    }
-
-    return {
-      success: true,
-      message: `Successfully ${mode === 'replace' ? 'replaced' : 'merged'} data`,
-      imported: validation.imported,
-    };
-  },
-
-  // ── Import Knowledge Base ────────────────────────────────────────────────
-
-  async importKnowledgeBase(file: File, forceNewId = false): Promise<ImportResult> {
-    let parsed: unknown;
-    try {
-      const text = await file.text();
-      parsed = JSON.parse(text);
-    } catch {
-      return { success: false, message: 'Invalid JSON file. Please check the file format.', errors: ['JSON parse error'] };
-    }
-
-    // Support both full bundle and KB export formats
-    let kbExport: KnowledgeBaseExport | null = null;
-
-    if (typeof parsed === 'object' && parsed !== null) {
-      const p = parsed as Record<string, unknown>;
-      if (p.exportType === 'knowledge-base' && p.knowledgeBase) {
-        const validation = validationService.validateKnowledgeBaseExport(parsed);
-        if (!validation.success) return validation;
-        kbExport = parsed as KnowledgeBaseExport;
-      } else if (Array.isArray(p.knowledgeBases)) {
-        // It's a full bundle; take first KB
-        const validation = validationService.validateExportBundle(parsed);
-        if (!validation.success) return validation;
-        const bundle = parsed as ExportBundle;
-        if (bundle.knowledgeBases.length === 0) {
-          return { success: false, message: 'No knowledge bases found in the export file', errors: [] };
-        }
-        const kb = bundle.knowledgeBases[0];
-        kbExport = {
-          schemaVersion: bundle.schemaVersion,
-          exportedAt: bundle.exportedAt,
-          exportType: 'knowledge-base',
-          metadata: {
-            appName: APP_NAME,
-            knowledgeBaseName: kb.name,
-            totalNodes: bundle.knowledgeNodes.filter((n) => n.knowledgeBaseId === kb.id).length,
-            totalLearners: bundle.learnerKnowledgeBases.filter((x) => x.knowledgeBaseId === kb.id).length,
-            totalProgressRecords: bundle.progressRecords.filter((p) => p.knowledgeBaseId === kb.id).length,
-          },
-          knowledgeBase: kb,
-          knowledgeNodes: bundle.knowledgeNodes.filter((n) => n.knowledgeBaseId === kb.id),
-          learners: bundle.learners,
-          learnerKnowledgeBases: bundle.learnerKnowledgeBases.filter((x) => x.knowledgeBaseId === kb.id),
-          progressRecords: bundle.progressRecords.filter((p) => p.knowledgeBaseId === kb.id),
-        };
-      }
-    }
-
-    if (!kbExport) {
-      return { success: false, message: 'Unrecognized file format', errors: ['Could not determine file type'] };
-    }
-
-    const existing = storageService.getKnowledgeBase(kbExport.knowledgeBase.id);
-    let newKbId = kbExport.knowledgeBase.id;
-
-    if (existing && forceNewId) {
-      newKbId = generateId('kb');
-    }
-
-    const idMap: Record<string, string> = {};
-    if (newKbId !== kbExport.knowledgeBase.id) {
-      idMap[kbExport.knowledgeBase.id] = newKbId;
-    }
-
-    // Remap node IDs if needed
-    const remappedNodes: KnowledgeNode[] = kbExport.knowledgeNodes.map((n) => ({
-      ...n,
-      id: idMap[n.id] ?? n.id,
-      knowledgeBaseId: newKbId,
-      parentId: n.parentId ? (idMap[n.parentId] ?? n.parentId) : null,
+  knowledgeBases.forEach((kb) => {
+    // Prepare data for this knowledge base
+    const rows = kb.items.map((item) => ({
+      id: item.id,
+      name: item.name,
+      description: item.description || '',
+      category: item.category || '',
+      tags: Array.isArray(item.tags) ? item.tags.join(', ') : (item.tags || ''),
+      url: item.url || '',
+      notes: item.notes || '',
+      createdAt: item.createdAt,
+      updatedAt: item.updatedAt,
     }));
 
-    // Remap LKB IDs
-    const remappedLKBs: LearnerKnowledgeBase[] = kbExport.learnerKnowledgeBases.map((lkb) => ({
-      ...lkb,
-      knowledgeBaseId: newKbId,
-    }));
+    // Add header row
+    const ws_data = [
+      ['id', 'name', 'description', 'category', 'tags', 'url', 'notes', 'createdAt', 'updatedAt'],
+      ...rows.map((row) => [
+        row.id,
+        row.name,
+        row.description,
+        row.category,
+        row.tags,
+        row.url,
+        row.notes,
+        row.createdAt,
+        row.updatedAt,
+      ]),
+    ];
 
-    // Remap progress records
-    const remappedProgress: ProgressRecord[] = kbExport.progressRecords.map((pr) => ({
-      ...pr,
-      knowledgeBaseId: newKbId,
-      knowledgeNodeId: idMap[pr.knowledgeNodeId] ?? pr.knowledgeNodeId,
-    }));
+    const ws = XLSX.utils.aoa_to_sheet(ws_data);
 
-    // Merge in without duplicating
-    const kbToSave: KnowledgeBase = { ...kbExport.knowledgeBase, id: newKbId };
-    storageService.upsertKnowledgeBase(kbToSave);
-
-    const existingNodes = storageService.getKnowledgeNodes();
-    const existingNodeIds = new Set(existingNodes.map((n) => n.id));
-    const newNodes = remappedNodes.filter((n) => !existingNodeIds.has(n.id));
-    storageService.saveKnowledgeNodes([...existingNodes, ...newNodes]);
-
-    const existingLearners = storageService.getLearners();
-    const existingLearnerIds = new Set(existingLearners.map((l) => l.id));
-    const newLearners = kbExport.learners.filter((l) => !existingLearnerIds.has(l.id));
-    storageService.saveLearners([...existingLearners, ...newLearners]);
-
-    const existingLKBs = storageService.getLearnerKnowledgeBases();
-    const existingLKBIds = new Set(existingLKBs.map((x) => x.id));
-    const newLKBs = remappedLKBs.filter((x) => !existingLKBIds.has(x.id));
-    storageService.saveLearnerKnowledgeBases([...existingLKBs, ...newLKBs]);
-
-    const existingProgress = storageService.getProgressRecords();
-    const existingProgressIds = new Set(existingProgress.map((p) => p.id));
-    const newProgress = remappedProgress.filter((p) => !existingProgressIds.has(p.id));
-    storageService.saveProgressRecords([...existingProgress, ...newProgress]);
-
-    return {
-      success: true,
-      message: `Successfully imported knowledge base: ${kbToSave.name}`,
-      imported: {
-        knowledgeBases: 1,
-        nodes: newNodes.length,
-        learners: newLearners.length,
-        relations: newLKBs.length,
-        progressRecords: newProgress.length,
-      },
-    };
-  },
-};
-
-// ─── Merge Helper ─────────────────────────────────────────────────────────────
-
-function mergeData(incoming: AppData): void {
-  const existing = storageService.getAllData();
-
-  const mergeById = <T extends { id: string }>(existing: T[], incoming: T[]): T[] => {
-    const map = new Map<string, T>(existing.map((x) => [x.id, x]));
-    incoming.forEach((x) => {
-      if (!map.has(x.id)) map.set(x.id, x);
-    });
-    return [...map.values()];
-  };
-
-  storageService.replaceAllData({
-    knowledgeBases: mergeById(existing.knowledgeBases, incoming.knowledgeBases),
-    knowledgeNodes: mergeById(existing.knowledgeNodes, incoming.knowledgeNodes),
-    learners: mergeById(existing.learners, incoming.learners),
-    learnerKnowledgeBases: mergeById(existing.learnerKnowledgeBases, incoming.learnerKnowledgeBases),
-    progressRecords: mergeById(existing.progressRecords, incoming.progressRecords),
-    settings: existing.settings,
+    // Use KB name as sheet name (max 31 chars for Excel)
+    const sheetName = kb.name.substring(0, 31);
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
   });
+
+  // Generate filename with timestamp
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5);
+  const filename = `knowledge-bases-${timestamp}.xlsx`;
+
+  // Download the file
+  XLSX.writeFile(wb, filename);
+}
+
+/**
+ * Export a single knowledge base to Excel
+ */
+export function exportKnowledgeBaseToExcel(knowledgeBase: KnowledgeBase): void {
+  const wb = XLSX.utils.book_new();
+
+  // Prepare data
+  const rows = knowledgeBase.items.map((item) => ({
+    id: item.id,
+    name: item.name,
+    description: item.description || '',
+    category: item.category || '',
+    tags: Array.isArray(item.tags) ? item.tags.join(', ') : (item.tags || ''),
+    url: item.url || '',
+    notes: item.notes || '',
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  }));
+
+  // Add header row
+  const ws_data = [
+    ['id', 'name', 'description', 'category', 'tags', 'url', 'notes', 'createdAt', 'updatedAt'],
+    ...rows.map((row) => [
+      row.id,
+      row.name,
+      row.description,
+      row.category,
+      row.tags,
+      row.url,
+      row.notes,
+      row.createdAt,
+      row.updatedAt,
+    ]),
+  ];
+
+  const ws = XLSX.utils.aoa_to_sheet(ws_data);
+  const sheetName = knowledgeBase.name.substring(0, 31);
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+
+  // Generate filename with timestamp
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, -5);
+  const filename = `${knowledgeBase.name.replace(/[^a-z0-9]/gi, '-')}-${timestamp}.xlsx`;
+
+  // Download the file
+  XLSX.writeFile(wb, filename);
+}
+
+/**
+ * Import knowledge bases from Excel file
+ * Each sheet becomes a knowledge base
+ * Sheet name = KB name, first row = headers, subsequent rows = items
+ */
+export async function importFromExcel(file: File): Promise<KnowledgeBase[]> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+
+    reader.onload = (event) => {
+      try {
+        const data = new Uint8Array(event.target?.result as ArrayBuffer);
+        const wb = XLSX.read(data, { type: 'array' });
+
+        const knowledgeBases: KnowledgeBase[] = [];
+
+        wb.SheetNames.forEach((sheetName) => {
+          const worksheet = wb.Sheets[sheetName];
+          const jsonData = XLSX.utils.sheet_to_json<any[]>(worksheet);
+
+          if (jsonData.length === 0) return; // Skip empty sheets
+
+          // Convert sheet data to knowledge items
+          const items: KnowledgeItem[] = jsonData.map((row, index) => ({
+            id: row.id || `imported-${sheetName}-${index}`,
+            name: row.name || `Item ${index + 1}`,
+            description: row.description || '',
+            category: row.category || '',
+            tags: row.tags ? row.tags.split(',').map((t: string) => t.trim()) : [],
+            url: row.url || '',
+            notes: row.notes || '',
+            createdAt: row.createdAt || new Date().toISOString(),
+            updatedAt: row.updatedAt || new Date().toISOString(),
+          }));
+
+          // Create knowledge base from sheet
+          const kb: KnowledgeBase = {
+            id: `kb-${sheetName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+            name: sheetName,
+            description: `Imported from Excel - ${new Date().toLocaleDateString()}`,
+            color: '#3b82f6',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            items,
+          };
+
+          knowledgeBases.push(kb);
+        });
+
+        resolve(knowledgeBases);
+      } catch (error) {
+        reject(new Error(`Failed to parse Excel file: ${(error as Error).message}`));
+      }
+    };
+
+    reader.onerror = () => reject(new Error('Failed to read Excel file'));
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+/**
+ * Merge imported knowledge bases with existing ones
+ * - If KB name exists, merge items (skip duplicates by name)
+ * - If KB name doesn't exist, add as new KB
+ */
+export function mergeKnowledgeBases(
+  existing: KnowledgeBase[],
+  imported: KnowledgeBase[]
+): KnowledgeBase[] {
+  const result = [...existing];
+
+  imported.forEach((importedKb) => {
+    const existingKbIndex = result.findIndex((kb) => kb.name === importedKb.name);
+
+    if (existingKbIndex === -1) {
+      // KB doesn't exist, add it
+      result.push(importedKb);
+    } else {
+      // KB exists, merge items (skip duplicates by name)
+      const existingKb = result[existingKbIndex];
+      const existingItemNames = new Set(existingKb.items.map((item) => item.name));
+
+      const newItems = importedKb.items.filter((item) => !existingItemNames.has(item.name));
+      existingKb.items = [...existingKb.items, ...newItems];
+      existingKb.updatedAt = new Date().toISOString();
+
+      result[existingKbIndex] = existingKb;
+    }
+  });
+
+  return result;
 }
