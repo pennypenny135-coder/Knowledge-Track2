@@ -1,12 +1,6 @@
 import * as XLSX from 'xlsx';
-import {
-  KnowledgeBase,
-  KnowledgeItem,
-  Learner,
-  ProgressEntry,
-  LearningTree,
-  TreeNode,
-} from './types';
+import { KnowledgeBase } from './types';
+import { loadFromStorage, saveToStorage } from './storage-service';
 
 // ============================================================================
 // JSON Export/Import (existing functionality)
@@ -14,9 +8,9 @@ import {
 
 export function exportAllDataToJson(
   knowledgeBases: KnowledgeBase[],
-  learners: Learner[],
-  progressEntries: ProgressEntry[],
-  trees: LearningTree[]
+  learners: any[],
+  progressEntries: any[],
+  trees: any[]
 ): string {
   const data = {
     knowledgeBases,
@@ -60,15 +54,36 @@ export function importFromJsonFile(file: File): Promise<unknown> {
 // Excel Export/Import (new functionality)
 // ============================================================================
 
+interface ExcelItem {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  tags: string;
+  url: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /**
  * Export all knowledge bases to Excel - each KB gets its own sheet
+ * Items are loaded from localStorage
  */
 export function exportToExcel(knowledgeBases: KnowledgeBase[]): void {
+  if (knowledgeBases.length === 0) {
+    throw new Error('No knowledge bases to export');
+  }
+
   const wb = XLSX.utils.book_new();
 
   knowledgeBases.forEach((kb) => {
-    // Prepare data for this knowledge base
-    const rows = kb.items.map((item) => ({
+    // Load items for this KB from storage
+    const storage = loadFromStorage();
+    const kbItems = storage.items.filter((item) => item.knowledgeBaseId === kb.id);
+
+    // Convert items to Excel format
+    const rows: ExcelItem[] = kbItems.map((item) => ({
       id: item.id,
       name: item.name,
       description: item.description || '',
@@ -81,7 +96,7 @@ export function exportToExcel(knowledgeBases: KnowledgeBase[]): void {
     }));
 
     // Add header row
-    const ws_data = [
+    const ws_data: any[][] = [
       ['id', 'name', 'description', 'category', 'tags', 'url', 'notes', 'createdAt', 'updatedAt'],
       ...rows.map((row) => [
         row.id,
@@ -117,8 +132,12 @@ export function exportToExcel(knowledgeBases: KnowledgeBase[]): void {
 export function exportKnowledgeBaseToExcel(knowledgeBase: KnowledgeBase): void {
   const wb = XLSX.utils.book_new();
 
-  // Prepare data
-  const rows = knowledgeBase.items.map((item) => ({
+  // Load items for this KB from storage
+  const storage = loadFromStorage();
+  const kbItems = storage.items.filter((item) => item.knowledgeBaseId === knowledgeBase.id);
+
+  // Convert items to Excel format
+  const rows: ExcelItem[] = kbItems.map((item) => ({
     id: item.id,
     name: item.name,
     description: item.description || '',
@@ -131,7 +150,7 @@ export function exportKnowledgeBaseToExcel(knowledgeBase: KnowledgeBase): void {
   }));
 
   // Add header row
-  const ws_data = [
+  const ws_data: any[][] = [
     ['id', 'name', 'description', 'category', 'tags', 'url', 'notes', 'createdAt', 'updatedAt'],
     ...rows.map((row) => [
       row.id,
@@ -159,11 +178,13 @@ export function exportKnowledgeBaseToExcel(knowledgeBase: KnowledgeBase): void {
 }
 
 /**
- * Import knowledge bases from Excel file
- * Each sheet becomes a knowledge base
- * Sheet name = KB name, first row = headers, subsequent rows = items
+ * Import knowledge bases and items from Excel file
+ * Each sheet becomes a knowledge base with its items
  */
-export async function importFromExcel(file: File): Promise<KnowledgeBase[]> {
+export async function importFromExcel(file: File): Promise<{
+  knowledgeBases: KnowledgeBase[];
+  items: any[];
+}> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
 
@@ -173,41 +194,46 @@ export async function importFromExcel(file: File): Promise<KnowledgeBase[]> {
         const wb = XLSX.read(data, { type: 'array' });
 
         const knowledgeBases: KnowledgeBase[] = [];
+        const allItems: any[] = [];
 
         wb.SheetNames.forEach((sheetName) => {
           const worksheet = wb.Sheets[sheetName];
-          const jsonData = XLSX.utils.sheet_to_json<any[]>(worksheet);
+          const jsonData: any[] = XLSX.utils.sheet_to_json(worksheet);
 
           if (jsonData.length === 0) return; // Skip empty sheets
 
-          // Convert sheet data to knowledge items
-          const items: KnowledgeItem[] = jsonData.map((row, index) => ({
-            id: row.id || `imported-${sheetName}-${index}`,
-            name: row.name || `Item ${index + 1}`,
-            description: row.description || '',
-            category: row.category || '',
-            tags: row.tags ? row.tags.split(',').map((t: string) => t.trim()) : [],
-            url: row.url || '',
-            notes: row.notes || '',
-            createdAt: row.createdAt || new Date().toISOString(),
-            updatedAt: row.updatedAt || new Date().toISOString(),
-          }));
-
-          // Create knowledge base from sheet
+          // Create knowledge base from sheet name
+          const kbId = `kb-${sheetName.toLowerCase().replace(/[^a-z0-9]/g, '-')}-${Date.now()}`;
           const kb: KnowledgeBase = {
-            id: `kb-${sheetName.toLowerCase().replace(/[^a-z0-9]/g, '-')}`,
+            id: kbId,
             name: sheetName,
             description: `Imported from Excel - ${new Date().toLocaleDateString()}`,
             color: '#3b82f6',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
-            items,
           };
 
           knowledgeBases.push(kb);
+
+          // Convert sheet data to items
+          jsonData.forEach((row, index) => {
+            const item = {
+              id: row.id || `imported-${kbId}-${index}`,
+              knowledgeBaseId: kbId,
+              name: row.name || `Item ${index + 1}`,
+              description: row.description || '',
+              category: row.category || '',
+              tags: row.tags ? row.tags.split(',').map((t: string) => t.trim()) : [],
+              url: row.url || '',
+              notes: row.notes || '',
+              createdAt: row.createdAt || new Date().toISOString(),
+              updatedAt: row.updatedAt || new Date().toISOString(),
+            };
+            allItems.push(item);
+          });
         });
 
-        resolve(knowledgeBases);
+        resolve({ knowledgeBases, items: allItems });
       } catch (error) {
         reject(new Error(`Failed to parse Excel file: ${(error as Error).message}`));
       }
@@ -219,34 +245,22 @@ export async function importFromExcel(file: File): Promise<KnowledgeBase[]> {
 }
 
 /**
- * Merge imported knowledge bases with existing ones
- * - If KB name exists, merge items (skip duplicates by name)
- * - If KB name doesn't exist, add as new KB
+ * Merge imported knowledge bases and items with existing ones
  */
-export function mergeKnowledgeBases(
-  existing: KnowledgeBase[],
-  imported: KnowledgeBase[]
-): KnowledgeBase[] {
-  const result = [...existing];
-
-  imported.forEach((importedKb) => {
-    const existingKbIndex = result.findIndex((kb) => kb.name === importedKb.name);
-
-    if (existingKbIndex === -1) {
-      // KB doesn't exist, add it
-      result.push(importedKb);
-    } else {
-      // KB exists, merge items (skip duplicates by name)
-      const existingKb = result[existingKbIndex];
-      const existingItemNames = new Set(existingKb.items.map((item) => item.name));
-
-      const newItems = importedKb.items.filter((item) => !existingItemNames.has(item.name));
-      existingKb.items = [...existingKb.items, ...newItems];
-      existingKb.updatedAt = new Date().toISOString();
-
-      result[existingKbIndex] = existingKb;
-    }
-  });
-
-  return result;
+export function mergeImportedData(
+  existingKBs: KnowledgeBase[],
+  importedKBs: KnowledgeBase[],
+  importedItems: any[]
+): { knowledgeBases: KnowledgeBase[]; items: any[] } {
+  // For simplicity, we'll add all imported KBs (you can customize merge logic)
+  const mergedKBs = [...existingKBs, ...importedKBs];
+  
+  // Load existing items and add imported ones
+  const storage = loadFromStorage();
+  const mergedItems = [...storage.items, ...importedItems];
+  
+  // Save merged data
+  saveToStorage({ knowledgeBases: mergedKBs, items: mergedItems });
+  
+  return { knowledgeBases: mergedKBs, items: mergedItems };
 }
