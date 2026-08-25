@@ -1,6 +1,8 @@
 import * as XLSX from 'xlsx';
 import { KnowledgeBase } from './types';
-import { loadState, saveState } from './storage-service';
+
+// Storage key
+const STORAGE_KEY = 'knowledge-track-state';
 
 // ============================================================================
 // JSON Export/Import (existing functionality)
@@ -78,9 +80,10 @@ export function exportToExcel(knowledgeBases: KnowledgeBase[]): void {
   const wb = XLSX.utils.book_new();
 
   knowledgeBases.forEach((kb) => {
-    // Load items for this KB from storage
-    const state = loadState();
-    const kbItems = state.items.filter((item: any) => item.knowledgeBaseId === kb.id);
+    // Load items for this KB from localStorage
+    const stateStr = localStorage.getItem(STORAGE_KEY);
+    const state = stateStr ? JSON.parse(stateStr) : { items: [] };
+    const kbItems = (state.items || []).filter((item: any) => item.knowledgeBaseId === kb.id);
 
     // Convert items to Excel format
     const rows: ExcelItem[] = kbItems.map((item: any) => ({
@@ -132,9 +135,10 @@ export function exportToExcel(knowledgeBases: KnowledgeBase[]): void {
 export function exportKnowledgeBaseToExcel(knowledgeBase: KnowledgeBase): void {
   const wb = XLSX.utils.book_new();
 
-  // Load items for this KB from storage
-  const state = loadState();
-  const kbItems = state.items.filter((item: any) => item.knowledgeBaseId === knowledgeBase.id);
+  // Load items for this KB from localStorage
+  const stateStr = localStorage.getItem(STORAGE_KEY);
+  const state = stateStr ? JSON.parse(stateStr) : { items: [] };
+  const kbItems = (state.items || []).filter((item: any) => item.knowledgeBaseId === knowledgeBase.id);
 
   // Convert items to Excel format
   const rows: ExcelItem[] = kbItems.map((item: any) => ({
@@ -245,25 +249,4 @@ export async function importFromExcel(file: File): Promise<{
     reader.onerror = () => reject(new Error('Failed to read Excel file'));
     reader.readAsArrayBuffer(file);
   });
-}
-
-/**
- * Merge imported knowledge bases and items with existing ones
- */
-export function mergeImportedData(
-  existingKBs: KnowledgeBase[],
-  importedKBs: KnowledgeBase[],
-  importedItems: any[]
-): { knowledgeBases: KnowledgeBase[]; items: any[] } {
-  // For simplicity, we'll add all imported KBs (you can customize merge logic)
-  const mergedKBs = [...existingKBs, ...importedKBs];
-  
-  // Load existing items and add imported ones
-  const state = loadState();
-  const mergedItems = [...state.items, ...importedItems];
-  
-  // Save merged data
-  saveState({ knowledgeBases: mergedKBs, items: mergedItems });
-  
-  return { knowledgeBases: mergedKBs, items: mergedItems };
 }
